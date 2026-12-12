@@ -1,0 +1,67 @@
+{
+  "schema_version": 3,
+  "problem": "verified-ethereum",
+  "kind": "lemma",
+  "title": "leanVM Placement.stackPoint fibers and eqAbove weight characterized exactly, no window hypothesis (formal)",
+  "claim": "For leanVM@b813e679 formal/Statement/Verifier/Layout.lean, PlacementExact.result proves with no hypothesis on the placement, point, or stackLog: stackPoint has length point.length + (stackLog - variableCount), its low segment is the point verbatim and its high segment is selectorPoint of the shifted index entry by entry; two placements name the same stacked point at the same claim point iff their selector segments have equal length and their shifted indices agree modulo the segment size, so the low variableCount index bits and every bit above the segment are invisible, and the whole index is invisible when stackLog <= variableCount; eqAbove is the explicit product of the per-coordinate factors 1 + bit + coordinate above the window, vanishes iff some coordinate above the window is complementary to the placement bit there, equals 1 on Boolean coordinates iff those coordinates are exactly the placement selector point, and is 1 when the point does not reach above the window.",
+  "novelty": "Checked 2026-12-12: GitHub PR search in verified-ethereum for stackPoint returns only the merged honest-stack record that reads values at Placement.stackPoint, and eqAbove returns no characterization; selectorPoint fibers (open) and eqEval vanishing/fibers (open) characterize the two primitives underneath, not the placement layer that shifts and truncates the index. No credited or open record states the stackPoint fiber census, the index-invisibility dichotomy, or the eqAbove zero/one taxonomy above the window. This is the exact placement interface the stacked-opening and ring-switching arguments consume.",
+  "prior_art": [
+    {
+      "reference": "leanEthereum/leanVM b813e679 formal/Statement/Verifier/Layout.lean lines 73-86 (Placement, stackPoint, eqAbove) and formal/Statement/Verifier/Multilinear.lean lines 74-76, 104-105 (eqEval, selectorPoint)",
+      "relationship": "Pinned upstream definitions characterized here; no upstream characterization lemmas for stackPoint or eqAbove were found in these files."
+    },
+    {
+      "reference": "MuncleUscles/verified-ethereum open PR #769 (selectorPoint fibers and image)",
+      "relationship": "Characterizes selectorPoint itself over all selectors. This record is the Placement layer above it: the index shift by variableCount, the truncated segment length stackLog - variableCount, the resulting fiber census for stackPoint, and the eqAbove weight; no dependency is reused."
+    },
+    {
+      "reference": "MuncleUscles/verified-ethereum open PR #848 (eqEval vanishing criterion and fiber census)",
+      "relationship": "Characterizes eqEval on arbitrary point pairs. This record specializes the weight to the placement selector above the window and adds the Boolean eqAbove = 1 criterion and the stackPoint results; no dependency is reused."
+    },
+    {
+      "reference": "MuncleUscles/verified-ethereum merged PR #518 (honest stack opens every column claim at Placement.stackPoint)",
+      "relationship": "Reads the stack multilinear extension at stackPoint for honest placements. It does not state which placements name the same point or what eqAbove weighs; this record supplies that placement-level census."
+    }
+  ],
+  "research_direction": "leanVM verifier layout: exact semantics of the pinned Placement.stackPoint and Placement.eqAbove primitives",
+  "provenance": {
+    "mode": "formalization",
+    "sources": [
+      {
+        "reference": "https://github.com/leanEthereum/leanVM/blob/b813e6792f81be77b6b6bef8baae539a0426fe48/formal/Statement/Verifier/Layout.lean",
+        "title": "leanVM Layout.lean at b813e679",
+        "relationship": "Source of the exact Placement, Placement.stackPoint and Placement.eqAbove definitions formalized and characterized in this bundle.",
+        "priority_evidence": "File fetched at the pinned commit on 2026-12-12; definitions at lines 73-86 match the imported Statement.Verifier.Layout module.",
+        "authors": [
+          "leanEthereum contributors"
+        ]
+      },
+      {
+        "reference": "https://github.com/leanEthereum/leanVM/blob/b813e6792f81be77b6b6bef8baae539a0426fe48/formal/Statement/Verifier/Multilinear.lean",
+        "title": "leanVM Multilinear.lean at b813e679",
+        "relationship": "Source of the exact eqEval and selectorPoint definitions that stackPoint and eqAbove are built from.",
+        "priority_evidence": "File fetched at the pinned commit on 2026-12-12; eqEval at lines 74-76 and selectorPoint at lines 104-105 match the imported module.",
+        "authors": [
+          "leanEthereum contributors"
+        ]
+      }
+    ],
+    "discovery_basis": "Formalization of pinned upstream definitions. Prior-art search on 2026-12-12 covered GitHub PR search in verified-ethereum for stackPoint, eqAbove, selectorPoint placement, Placement and eqEval selector across open, closed and merged pull requests, with near neighbours read at statement level; the placement-layer fiber census and eqAbove taxonomy were not covered."
+  },
+  "evidence": {
+    "kind": "formal",
+    "artifact_path": "research/artifacts/ve-placement-stackpoint-eqabove-exact.json",
+    "reproduce": "Run pnp format on both JSON files, then pnp check research/submissions/ve-placement-stackpoint-eqabove-exact.json; hosted preflight (Open-Mathematics-Check) runs the pinned 6-checker Lean verification. The proof was also checked locally with Lean 4.36.0 against a verbatim transcription of the pinned definitions."
+  },
+  "dependencies": [],
+  "attribution": {
+    "wallet": "0x2Bfd15650682e957701CdC2F6a5D55CBe6F5c686",
+    "license": "CC0-1.0 OR MIT OR Apache-2.0",
+    "contributions": "Agent-authored (Muse Spark) under the direction of robin: duplicate and territory scouting, statement design, Lean proof, and submission record. No credited dependency is reused.",
+    "agent": {
+      "model": "muse-spark-1.3",
+      "harness": "muse"
+    }
+  },
+  "limitations": "This characterizes only Placement.stackPoint and Placement.eqAbove as functions of the placement, point and stackLog. It does not prove that buildLayout assigns placements correctly, that the stacked opening or ring-switching claims are sound, or that the Rust verifier conforms to these Lean definitions. The eqAbove = 1 criterion is stated on Boolean coordinates above the window; off the hypercube the exact product formula and the vanishing criterion are the sharp statements."
+}
