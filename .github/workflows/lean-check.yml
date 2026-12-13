@@ -56,7 +56,7 @@ jobs:
               if not src.endswith("\n"):
                   f.write("\n")
           with open("/tmp/imports.txt", "w") as f:
-              f.write("\n".join(imports))
+              f.write("\n".join(imports) + "\n")
           print("imports:", imports)
           print("source bytes:", len(src.encode()))
           PY
@@ -103,7 +103,7 @@ jobs:
               git fetch --depth 1 origin "$DEP_COMMIT"
               git checkout -q "$DEP_COMMIT"
               lake exe cache get || true
-              while IFS= read -r m; do
+              while IFS= read -r m || [ -n "$m" ]; do
                 [ -n "$m" ] && lake build "$m"
               done < /tmp/imports.txt
               ;;
@@ -116,7 +116,7 @@ jobs:
               git checkout -q "$DEP_COMMIT"
               cd formal/Statement
               lake exe cache get || true
-              while IFS= read -r m; do
+              while IFS= read -r m || [ -n "$m" ]; do
                 [ -n "$m" ] && lake build "$m"
               done < /tmp/imports.txt
               ;;
