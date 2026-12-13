@@ -1,0 +1,137 @@
+name: lean-check
+# Manual Lean compile check for a paper artifact on a given ref.
+# Claim-path use only: dispatch for the exact head being considered.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or commit SHA to check"
+        required: true
+        type: string
+      artifact:
+        description: "Artifact JSON path, e.g. research/artifacts/foo.json"
+        required: true
+        type: string
+      deps:
+        description: "Dependency set for artifact imports"
+        required: true
+        default: none
+        type: choice
+        options: [none, mathlib, ethlib, leanvm]
+      dep_commit:
+        description: "EthLib/leanVM commit pin (deps=ethlib/leanvm)"
+        required: false
+        default: ""
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: lean-check-${{ inputs.ref }}-${{ inputs.artifact }}
+  cancel-in-progress: false
+jobs:
+  lean-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout paper ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+      - name: Extract artifact source
+        id: extract
+        env:
+          ARTIFACT: ${{ inputs.artifact }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          with open(os.environ["ARTIFACT"]) as f:
+              d = json.load(f)
+          imports = d.get("imports", [])
+          src = d["source"]
+          with open("/tmp/Paper.lean", "w") as f:
+              for m in imports:
+                  f.write(f"import {m}\n")
+              f.write(src)
+              if not src.endswith("\n"):
+                  f.write("\n")
+          with open("/tmp/imports.txt", "w") as f:
+              f.write("\n".join(imports))
+          print("imports:", imports)
+          print("source bytes:", len(src.encode()))
+          PY
+          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Cache elan toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.elan
+          key: elan-lean-v4.36.0
+      - name: Install Lean 4.36.0
+        run: |
+          if [ ! -x "$HOME/.elan/bin/lean" ]; then
+            curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain leanprover/lean4:v4.36.0
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/lean" --version
+      - name: Cache dependency build
+        if: inputs.deps != 'none'
+        uses: actions/cache@v4
+        with:
+          path: /tmp/deps
+          key: lean-deps-${{ inputs.deps }}-${{ inputs.dep_commit }}-v1
+      - name: Prepare dependencies
+        if: inputs.deps != 'none'
+        env:
+          DEPS: ${{ inputs.deps }}
+          DEP_COMMIT: ${{ inputs.dep_commit }}
+        run: |
+          set -e
+          mkdir -p /tmp/deps
+          case "$DEPS" in
+            mathlib)
+              if [ ! -d /tmp/deps/mathlib4/.git ]; then
+                git clone --depth 1 --branch v4.36.0 https://github.com/leanprover-community/mathlib4 /tmp/deps/mathlib4
+              fi
+              cd /tmp/deps/mathlib4
+              lake exe cache get || true
+              ;;
+            ethlib)
+              if [ ! -d /tmp/deps/EthLib/.git ]; then
+                git clone https://github.com/ethereum/EthLib /tmp/deps/EthLib
+              fi
+              cd /tmp/deps/EthLib
+              git fetch --depth 1 origin "$DEP_COMMIT"
+              git checkout -q "$DEP_COMMIT"
+              lake exe cache get || true
+              while IFS= read -r m; do
+                [ -n "$m" ] && lake build "$m"
+              done < /tmp/imports.txt
+              ;;
+            leanvm)
+              if [ ! -d /tmp/deps/leanVM/.git ]; then
+                git clone https://github.com/leanEthereum/leanVM /tmp/deps/leanVM
+              fi
+              cd /tmp/deps/leanVM
+              git fetch --depth 1 origin "$DEP_COMMIT"
+              git checkout -q "$DEP_COMMIT"
+              cd formal/Statement
+              lake exe cache get || true
+              while IFS= read -r m; do
+                [ -n "$m" ] && lake build "$m"
+              done < /tmp/imports.txt
+              ;;
+          esac
+      - name: Compile paper
+        env:
+          DEPS: ${{ inputs.deps }}
+        run: |
+          set -o pipefail
+          echo "checking head ${{ steps.extract.outputs.head }} artifact ${{ inputs.artifact }} deps $DEPS"
+          start=$(date +%s)
+          case "$DEPS" in
+            none)    lean -DwarningAsError=false /tmp/Paper.lean ;;
+            mathlib) cd /tmp/deps/mathlib4 && lake env lean /tmp/Paper.lean ;;
+            ethlib)  cd /tmp/deps/EthLib && lake env lean /tmp/Paper.lean ;;
+            leanvm)  cd /tmp/deps/leanVM/formal/Statement && lake env lean /tmp/Paper.lean ;;
+          esac
+          echo "LEAN COMPILE PASS in $(( $(date +%s) - start ))s"
