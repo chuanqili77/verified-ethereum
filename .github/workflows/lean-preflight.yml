@@ -1,0 +1,169 @@
+name: lean-preflight
+# Manual canonical/export/nodes size measurement for a paper artifact.
+# Claim-path gate only: dispatch for the exact head being considered.
+# Read-only; no token is passed to the measurement or collide steps.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Full 40-char commit SHA to measure"
+        required: true
+        type: string
+      artifact:
+        description: "Artifact JSON path, e.g. research/artifacts/foo.json"
+        required: true
+        type: string
+      deps:
+        description: "Dependency set for artifact imports"
+        required: true
+        default: mathlib
+        type: choice
+        options: [none, mathlib, ethlib, leanvm]
+      dep_commit:
+        description: "EthLib/leanVM commit pin (deps=ethlib/leanvm)"
+        required: false
+        default: ""
+        type: string
+      collide:
+        description: "Optional collision keywords (public data, no token)"
+        required: false
+        default: ""
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: lean-preflight-${{ inputs.ref }}-${{ inputs.artifact }}
+  cancel-in-progress: false
+jobs:
+  lean-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout workflow tooling (main)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+          path: tooling
+      - name: Checkout paper ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+          path: paper
+      - name: Cache elan toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.elan
+          key: elan-lean-v4.36.0
+      - name: Install Lean 4.36.0
+        run: |
+          if [ ! -x "$HOME/.elan/bin/lean" ]; then
+            curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain leanprover/lean4:v4.36.0
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/lean" --version
+      - name: Cache dependency build
+        if: inputs.deps != 'none'
+        uses: actions/cache@v4
+        with:
+          path: /tmp/deps
+          key: lean-deps-${{ inputs.deps }}-${{ inputs.dep_commit }}-v1
+      - name: Prepare dependencies
+        env:
+          DEPS: ${{ inputs.deps }}
+          DEP_COMMIT: ${{ inputs.dep_commit }}
+          ARTIFACT: ${{ inputs.artifact }}
+        run: |
+          set -e
+          mkdir -p /tmp/deps /tmp/empty-project
+          printf 'name = "empty"\nversion = "0.1.0"\ndefaultTargets = []\n' > /tmp/empty-project/lakefile.toml
+          printf 'leanprover/lean4:v4.36.0\n' > /tmp/empty-project/lean-toolchain
+          python3 - <<'PY'
+          import json, os
+          with open(os.path.join("paper", os.environ["ARTIFACT"])) as f:
+              d = json.load(f)
+          a = d.get("artifact", d)
+          with open("/tmp/imports.txt", "w") as f:
+              f.write("\n".join(a.get("imports", [])) + "\n")
+          print("imports:", a.get("imports", []))
+          PY
+          case "$DEPS" in
+            none) ;;
+            mathlib)
+              if [ ! -d /tmp/deps/mathlib4/.git ]; then
+                git clone --depth 1 --branch v4.36.0 https://github.com/leanprover-community/mathlib4 /tmp/deps/mathlib4
+              fi
+              cd /tmp/deps/mathlib4
+              lake exe cache get || true
+              ;;
+            ethlib)
+              if [ ! -d /tmp/deps/EthLib/.git ]; then
+                git clone https://github.com/ethereum/EthLib /tmp/deps/EthLib
+              fi
+              cd /tmp/deps/EthLib
+              git fetch --depth 1 origin "$DEP_COMMIT"
+              git checkout -q "$DEP_COMMIT"
+              lake exe cache get || true
+              while IFS= read -r m || [ -n "$m" ]; do
+                [ -n "$m" ] && lake build "$m"
+              done < /tmp/imports.txt
+              ;;
+            leanvm)
+              if [ ! -d /tmp/deps/leanVM/.git ]; then
+                git clone https://github.com/leanEthereum/leanVM /tmp/deps/leanVM
+              fi
+              cd /tmp/deps/leanVM
+              git fetch --depth 1 origin "$DEP_COMMIT"
+              git checkout -q "$DEP_COMMIT"
+              cd formal/Statement
+              lake exe cache get || true
+              while IFS= read -r m || [ -n "$m" ]; do
+                [ -n "$m" ] && lake build "$m"
+              done < /tmp/imports.txt
+              ;;
+          esac
+      - name: Measure canonical/export/nodes
+        env:
+          DEPS: ${{ inputs.deps }}
+          ARTIFACT: ${{ inputs.artifact }}
+          GH_TOKEN: ""
+          GITHUB_TOKEN: ""
+        run: |
+          unset GH_TOKEN GITHUB_TOKEN
+          case "$DEPS" in
+            none)    PROJECT=/tmp/empty-project ;;
+            mathlib) PROJECT=/tmp/deps/mathlib4 ;;
+            ethlib)  PROJECT=/tmp/deps/EthLib ;;
+            leanvm)  PROJECT=/tmp/deps/leanVM/formal/Statement ;;
+          esac
+          echo "measuring paper/$ARTIFACT with project $PROJECT"
+          start=$(date +%s)
+          set +e
+          python3 tooling/tools/lean_preflight.py check "paper/$ARTIFACT" \
+            --project "$PROJECT" --timeout 1800 --json > /tmp/report.json
+          code=$?
+          set -e
+          echo "lean-preflight exit=$code in $(( $(date +%s) - start ))s"
+          python3 - <<'PY'
+          import json
+          d = json.load(open("/tmp/report.json"))
+          print("STATUS:", d.get("status"))
+          if d.get("status") == "ERROR":
+              print("ERROR:", d.get("error"))
+          else:
+              for k, v in d["candidate"]["metrics"].items():
+                  print(f"{k}: {v['value']} / {v['limit']} remaining={v['remaining']} {v['status']}")
+          PY
+          cat /tmp/report.json >> "$GITHUB_STEP_SUMMARY" || true
+          exit $code
+      - name: Collision check (public data, no token)
+        if: inputs.collide != ''
+        env:
+          KEYWORDS: ${{ inputs.collide }}
+          GH_TOKEN: ""
+          GITHUB_TOKEN: ""
+        run: |
+          unset GH_TOKEN GITHUB_TOKEN
+          python3 tooling/tools/lean_preflight.py collide "$KEYWORDS" \
+            --repo "MuncleUscles/${GITHUB_REPOSITORY##*/}" --top 5 || true
